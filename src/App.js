@@ -3,6 +3,12 @@ import { ethers } from "ethers";
 import * as snarkjs from "snarkjs";
 import { BrowserRouter as Router, Routes, Route, useNavigate, Navigate } from "react-router-dom";
 
+// --- Configuration ---
+const contractAddress = "0x01A69092E058E69640e10fe2E5FCA32819452d6b"; 
+const abi = [
+  "function verifyProof(uint[2] pA, uint[2][2] pB, uint[2] pC, uint[2] pubSignals) public view returns (bool)"
+];
+
 // --- 1. Login Component ---
 function Login({ setAuth }) {
   const [randomPassword, setRandomPassword] = useState("");
@@ -12,22 +18,95 @@ function Login({ setAuth }) {
 
   const generateAndVerify = async () => {
     try {
-      setStatus("⏳ Verifying...");
-      // ... (nee patha ZKP verification logic ikkada untundi)
-      // Ikkada dummy success for testing, nuvvu nee patha contract logic ni ikkada unchuko
-      setAuth(true); 
-      navigate("/desktop");
-    } catch (e) { setStatus("❌ Error"); }
+      if (!window.ethereum) {
+        setStatus("❌ Please install MetaMask!");
+        return;
+      }
+      setStatus("⏳ Generating Proof...");
+      
+      const passwordHashHex = ethers.id(randomPassword); 
+      const fieldLimit = window.BigInt("21888242871839275222246405745257275088548364400416034343698204186575808495617");
+      const passwordInt = window.BigInt(passwordHashHex) % fieldLimit;
+
+      const input = {
+        passwordHash: passwordInt.toString(),
+        secretKey: window.BigInt(userKey).toString(), 
+      };
+
+      const { proof, publicSignals } = await snarkjs.groth16.fullProve(
+        input, "/password.wasm", "/password_final.zkey"
+      );
+
+      const provider = new ethers.BrowserProvider(window.ethereum);
+      const signer = await provider.getSigner();
+      const contract = new ethers.Contract(contractAddress, abi, signer);
+
+      const isValid = await contract.verifyProof(
+        [proof.pi_a[0], proof.pi_a[1]], 
+        [[proof.pi_b[0][1], proof.pi_b[0][0]], [proof.pi_b[1][1], proof.pi_b[1][0]]], 
+        [proof.pi_c[0], proof.pi_c[1]], 
+        publicSignals
+      );
+
+      if (isValid) {
+        setStatus("✅ Access Granted!");
+        setAuth(true); 
+        setTimeout(() => navigate("/desktop"), 1500); 
+      } else {
+        setStatus("❌ Access Denied!");
+      }
+    } catch (error) {
+      console.error(error);
+      setStatus("❌ Verification failed.");
+    }
+  };
+
+  // Input common style to hide text like a password but block eye-icon
+  const inputStyle = {
+    display: "block",
+    width: "250px",
+    padding: "12px",
+    margin: "10px auto",
+    borderRadius: "5px",
+    border: "1px solid #444",
+    backgroundColor: "#1e1e2e",
+    color: "white",
+    outline: "none",
+    WebkitTextSecurity: "disc", // This hides text with dots like password but NO eye icon
+    MozTextSecurity: "disc",
   };
 
   return (
-    <div style={{ height: "100vh", display: "flex", justifyContent: "center", alignItems: "center", backgroundColor: "#1e1e2e", color: "white" }}>
-      <div style={{ padding: "40px", backgroundColor: "#2b2b3b", borderRadius: "15px", textAlign: "center" }}>
-        <h2>ZKP System Login</h2>
-        <input type="text" placeholder="Password" value={randomPassword} onChange={(e) => setRandomPassword(e.target.value)} style={{ display: "block", margin: "10px auto", padding: "10px", width: "250px" }} />
-        <input type="password" placeholder="Secret Key" value={userKey} onChange={(e) => setUserKey(e.target.value)} style={{ display: "block", margin: "10px auto", padding: "10px", width: "250px" }} />
-        <button onClick={generateAndVerify} style={{ padding: "10px 20px", cursor: "pointer", backgroundColor: "#0078D7", color: "white", border: "none" }}>Unlock</button>
-        <p>{status}</p>
+    <div style={{ height: "100vh", display: "flex", justifyContent: "center", alignItems: "center", backgroundColor: "#1e1e2e", color: "white", fontFamily: "Segoe UI, sans-serif" }}>
+      <div style={{ padding: "40px", backgroundColor: "#2b2b3b", borderRadius: "15px", textAlign: "center", boxShadow: "0 10px 30px rgba(0,0,0,0.5)" }}>
+        <h2 style={{ marginBottom: "20px" }}>ZKP System Login</h2>
+        
+        {/* Using autocomplete="off" and custom style to prevent browser popups */}
+        <input 
+          type="text" 
+          placeholder="Random Password" 
+          autoComplete="off"
+          value={randomPassword} 
+          onChange={(e) => setRandomPassword(e.target.value)} 
+          style={inputStyle}
+        />
+        
+        <input 
+          type="text" 
+          placeholder="Secret Key" 
+          autoComplete="off"
+          value={userKey} 
+          onChange={(e) => setUserKey(e.target.value)} 
+          style={inputStyle}
+        />
+
+        <button 
+          onClick={generateAndVerify} 
+          style={{ marginTop: "15px", padding: "12px 28px", backgroundColor: "#0078D7", color: "white", border: "none", borderRadius: "5px", cursor: "pointer", fontWeight: "600" }}
+        >
+          Unlock System
+        </button>
+        <p style={{ marginTop: "20px", color: status.includes("✅") ? "#4CAF50" : "#ffa500" }}>{status}</p>
       </div>
     </div>
   );
@@ -71,8 +150,6 @@ function VirtualDesktop() {
         position: "absolute", bottom: 0, width: "100%", height: "48px", 
         backgroundColor: "rgba(20, 20, 20, 0.85)", display: "flex", alignItems: "center", padding: "0 10px", backdropFilter: "blur(15px)", borderTop: "1px solid rgba(255,255,255,0.1)"
       }}>
-        
-        {/* Windows Start & Search */}
         <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
           <TaskbarIcon img="/start.png" width="24" />
           <div style={{ 
@@ -83,10 +160,8 @@ function VirtualDesktop() {
           </div>
         </div>
 
-        {/* Center Icons (Optional, common in Win 11) */}
         <div style={{ flex: 1 }}></div>
 
-        {/* Right Side Tray Area */}
         <div style={{ display: "flex", alignItems: "center", gap: "15px", color: "white", fontSize: "12px", paddingRight: "10px" }}>
           <img src="/volume.png" width="18" alt="vol" style={{ opacity: 0.9 }} />
           <span>ENG</span>
